@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { SheetsSyncService } from '../google-sheets/sheets-sync.service';
 import { CreateSurchargeDto, UpdateSurchargeDto } from './surcharge.dto';
 
 type SurchargeRow = {
@@ -30,7 +31,10 @@ export function todayInWarsaw(): string {
 
 @Injectable()
 export class SurchargesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sheetsSync: SheetsSyncService,
+  ) {}
 
   async list() {
     const rows = await this.prisma.surcharges.findMany({
@@ -87,6 +91,7 @@ export class SurchargesService {
         is_active: dto.isActive ?? true,
       },
     });
+    this.sheetsSync.surcharge(row.id);
     return this.map(row);
   }
 
@@ -108,6 +113,7 @@ export class SurchargesService {
         is_active: dto.isActive,
       },
     });
+    this.sheetsSync.surcharge(id);
     return this.map(row);
   }
 
@@ -116,6 +122,7 @@ export class SurchargesService {
     const used = await this.prisma.work_hour_surcharges.count({ where: { surcharge_id: id } });
     if (used) throw new ConflictException('Dopłata jest użyta we wpisach pracy — wyłącz ją zamiast usuwać');
     await this.prisma.surcharges.delete({ where: { id } });
+    this.sheetsSync.surchargeDeleted(id);
     return { success: true };
   }
 

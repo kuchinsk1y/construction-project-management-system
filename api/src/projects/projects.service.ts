@@ -12,6 +12,8 @@ import { randomUUID } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { GoogleSheetsService } from '../google-sheets/google-sheets.service';
+import { SyncErrorsService } from '../google-sheets/sync-errors.service';
+import { SheetsSyncService } from '../google-sheets/sheets-sync.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
 import { CreateMilestoneDto, SaveMilestonesDto } from './dto/create-milestone.dto';
@@ -44,30 +46,13 @@ export class ProjectsService {
     private readonly sheetsService: GoogleSheetsService,
     private readonly plannedExpensesService: PlannedExpensesService,
     private readonly mailService: MailService,
+    private readonly syncErrors: SyncErrorsService,
+    private readonly sheetsSync: SheetsSyncService,
   ) { }
 
-  private async handleSyncError(sheetName: string, action: string, error: unknown, syncData: any) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    
-    // Try to log to Postgres
-    try {
-      await this.prisma.google_sheets_sync_errors.create({
-        data: {
-          table_name: sheetName,
-          action: action,
-          error_message: errMsg,
-          payload: JSON.stringify(syncData),
-        }
-      });
-    } catch (dbErr) {}
-
-    // Send email
-    await this.mailService.sendSyncErrorEmail(
-      sheetName,
-      action,
-      errMsg,
-      JSON.stringify(syncData, null, 2)
-    );
+  /** Failed write to Google Sheets: database, errors sheet and e-mail (never throws) */
+  private async handleSyncError(sheetName: string, action: string, error: unknown, syncData: unknown) {
+    await this.syncErrors.report(sheetName, action, error, syncData);
   }
 
   /** All projects, or only those of one contractor company (contractor accounts) */
@@ -900,6 +885,7 @@ export class ProjectsService {
         link: dto.link || null,
       }
     });
+    this.sheetsSync.milestoneInvoice(invoice.id);
 
     // A new invoice awaiting acceptance is a request from the project manager — notify finance
     if (invoice.status === 'OCZEKUJE') {
@@ -1005,6 +991,7 @@ export class ProjectsService {
         link: dto.link ?? invoice.link,
       }
     });
+    this.sheetsSync.milestoneInvoice(updated.id);
 
     return {
       id: updated.id,
@@ -1029,6 +1016,7 @@ export class ProjectsService {
     await this.prisma.milestones_invoices.delete({
       where: { id: invoiceId },
     });
+    this.sheetsSync.milestoneInvoiceDeleted(invoiceId);
 
     return { success: true };
   }
@@ -1578,6 +1566,7 @@ export class ProjectsService {
         });
       }
     });
+    this.sheetsSync.hoursPlan(projectId);
 
     return this.getHoursPlan(projectId);
   }

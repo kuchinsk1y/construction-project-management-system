@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, InternalServerErrorException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { GoogleSheetsService } from '../google-sheets/google-sheets.service';
-import { MailService } from '../mail/mail.service';
+import { SyncErrorsService } from '../google-sheets/sync-errors.service';
 import { ConfigService } from '@nestjs/config';
 import { CreatePlannedExpenseDto, SavePlannedExpensesDto, UpdatePlannedExpenseDto } from './dto/planned-expense.dto';
 import { randomUUID } from 'crypto';
@@ -14,7 +14,7 @@ export class PlannedExpensesService {
     private readonly prisma: PrismaService,
     private readonly sheetsService: GoogleSheetsService,
     private readonly config: ConfigService,
-    private readonly mailService: MailService,
+    private readonly syncErrors: SyncErrorsService,
   ) {}
 
   async findAll(projectId: string) {
@@ -60,29 +60,7 @@ export class PlannedExpensesService {
     try {
       await this.sheetsService.appendRow(spreadsheetId, sheetName, syncData);
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      
-      // Try to log to Postgres
-      try {
-        await this.prisma.google_sheets_sync_errors.create({
-          data: {
-            table_name: sheetName,
-            action: 'CREATE_PLANNED_EXPENSE',
-            error_message: errMsg,
-            payload: JSON.stringify(syncData),
-          }
-        });
-      } catch (dbErr) {
-        // Silently ignore if logging fails
-      }
-
-      // Send email
-      await this.mailService.sendSyncErrorEmail(
-        sheetName,
-        'CREATE_PLANNED_EXPENSE',
-        errMsg,
-        JSON.stringify(syncData, null, 2)
-      );
+      await this.syncErrors.report(sheetName, 'CREATE_PLANNED_EXPENSE', error, syncData);
     }
 
     const expense = await this.prisma.planned_expenses.create({
@@ -138,27 +116,7 @@ export class PlannedExpensesService {
         await this.sheetsService.appendRow(spreadsheetId, sheetName, syncData);
       }
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      
-      // Try to log to Postgres
-      try {
-        await this.prisma.google_sheets_sync_errors.create({
-          data: {
-            table_name: sheetName,
-            action: 'UPDATE_PLANNED_EXPENSE',
-            error_message: errMsg,
-            payload: JSON.stringify(syncData),
-          }
-        });
-      } catch (dbErr) {}
-
-      // Send email
-      await this.mailService.sendSyncErrorEmail(
-        sheetName,
-        'UPDATE_PLANNED_EXPENSE',
-        errMsg,
-        JSON.stringify(syncData, null, 2)
-      );
+      await this.syncErrors.report(sheetName, 'UPDATE_PLANNED_EXPENSE', error, syncData);
     }
 
     const data: any = {};
@@ -248,14 +206,7 @@ export class PlannedExpensesService {
     try {
       await this.sheetsService.upsertRows(spreadsheetId, sheetName, sheetRows);
     } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Planned expenses sheet sync failed: ${errMsg}`);
-      await this.prisma.google_sheets_sync_errors
-        .create({ data: { table_name: sheetName, action: 'SAVE_PLANNED_EXPENSES', error_message: errMsg, payload: JSON.stringify(sheetRows) } })
-        .catch(() => undefined);
-      await this.mailService
-        .sendSyncErrorEmail(sheetName, 'SAVE_PLANNED_EXPENSES', errMsg, JSON.stringify(sheetRows, null, 2))
-        .catch(() => undefined);
+      await this.syncErrors.report(sheetName, 'SAVE_PLANNED_EXPENSES', error, sheetRows);
     }
 
     return this.findAll(projectId);

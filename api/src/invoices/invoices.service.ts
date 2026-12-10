@@ -8,6 +8,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
+import { SheetsSyncService } from '../google-sheets/sheets-sync.service';
 import { ProtocolStorageService } from './protocol-storage.service';
 
 const PAID_STATUSES = ['ZAPŁACONE', 'ZAPŁACONA'];
@@ -55,6 +56,7 @@ export class InvoicesService {
     private readonly storage: ProtocolStorageService,
     private readonly mail: MailService,
     private readonly config: ConfigService,
+    private readonly sheetsSync: SheetsSyncService,
   ) {}
 
   /** Value of a milestone: contract milestones are a share of the contract, additional works have an amount */
@@ -191,6 +193,7 @@ export class InvoicesService {
     }
 
     const created = await this.get(invoiceId);
+    this.sheetsSync.invoice(invoiceId);
     this.notifyFinance(created, project, userId).catch((error) =>
       this.logger.error('Failed to notify financial directors about invoice request', error as Error),
     );
@@ -225,12 +228,16 @@ export class InvoicesService {
       this.prisma.invoices.update({ where: { id }, data: shared }),
       this.prisma.milestones_invoices.updateMany({ where: { invoice_id: id }, data: shared }),
     ]);
+    this.sheetsSync.invoice(id);
     return this.map(await this.get(id));
   }
 
   async remove(id: string) {
     const invoice = await this.get(id);
+    // Its per-milestone rows go with it (cascade): their ids are read first, to mark them in the sheet
+    const parts = await this.prisma.milestones_invoices.findMany({ where: { invoice_id: id }, select: { id: true } });
     await this.prisma.invoices.delete({ where: { id } });
+    this.sheetsSync.invoiceDeleted(id, parts.map((p) => p.id));
     if (invoice.protocol_file_id) await this.storage.remove(invoice.protocol_file_id);
     return { success: true };
   }

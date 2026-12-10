@@ -309,7 +309,10 @@ export class GoogleSheetsService {
     const rowById = new Map<string, number>();
     if (idCol !== -1) {
       const col = this.numberToColumn(idCol + 1);
-      const response = await sheets.spreadsheets.values.get({ spreadsheetId, range: `${sheetName}!${col}:${col}` });
+      const response = await sheets.spreadsheets.values.get({
+        spreadsheetId,
+        range: `${sheetName}!${col}:${col}`,
+      });
       (response.data.values ?? []).forEach((row, i) => {
         if (i > 0 && row?.[0]) rowById.set(String(row[0]).trim(), i + 1);
       });
@@ -320,7 +323,11 @@ export class GoogleSheetsService {
     const appends: string[][] = [];
     for (const record of records) {
       const rowNumber = rowById.get(String(record.id ?? '').trim());
-      if (rowNumber) updates.push({ range: `${sheetName}!A${rowNumber}:${lastCol}${rowNumber}`, values: [toValues(record)] });
+      if (rowNumber)
+        updates.push({
+          range: `${sheetName}!A${rowNumber}:${lastCol}${rowNumber}`,
+          values: [toValues(record)],
+        });
       else appends.push(toValues(record));
     }
 
@@ -338,7 +345,144 @@ export class GoogleSheetsService {
         requestBody: { values: appends },
       });
     }
-    this.logger.log(`Sheet ${sheetName}: ${updates.length} updated, ${appends.length} appended in one batch`);
+    this.logger.log(
+      `Sheet ${sheetName}: ${updates.length} updated, ${appends.length} appended in one batch`,
+    );
+  }
+
+  /**
+   * Sets one column (e.g. deletedAt) in the rows with these ids, leaving the rest of the row as it is.
+   * Ids not in the sheet are skipped.
+   */
+  async setColumnByIds(
+    spreadsheetId: string,
+    sheetName: string,
+    ids: string[],
+    column: string,
+    value: unknown,
+  ): Promise<number> {
+    if (!ids.length) return 0;
+    const headers = await this.getHeaders(spreadsheetId, sheetName);
+    const idCol = headers.indexOf('id');
+    const targetCol = headers.indexOf(column.toLowerCase());
+    if (idCol === -1 || targetCol === -1) return 0;
+    const sheets = this.getSheetsClient();
+    const col = this.numberToColumn(idCol + 1);
+    const target = this.numberToColumn(targetCol + 1);
+    const response = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${sheetName}!${col}:${col}`,
+    });
+    const wanted = new Set(ids.map((id) => String(id).trim()));
+    const data: { range: string; values: string[][] }[] = [];
+    (response.data.values ?? []).forEach((row, i) => {
+      if (i > 0 && row?.[0] && wanted.has(String(row[0]).trim())) {
+        data.push({
+          range: `${sheetName}!${target}${i + 1}`,
+          values: [[this.stringifyValue(value)]],
+        });
+      }
+    });
+    if (data.length) {
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: { valueInputOption: 'USER_ENTERED', data },
+      });
+    }
+    return data.length;
+  }
+
+  /** Sheets already checked by ensureSheet in this process */
+  private readonly ensured = new Set<string>();
+
+  /**
+   * Makes sure the tab exists and has the given columns in its first row:
+   * creates a missing tab, writes headers into an empty one, adds missing columns at the end.
+   * Columns already there (and their order) are left alone.
+   */
+  async ensureSheet(
+    spreadsheetId: string,
+    sheetName: string,
+    columns: string[],
+  ): Promise<void> {
+    const key = `${spreadsheetId}:${sheetName}`;
+    if (this.ensured.has(key)) return;
+    const sheets = this.getSheetsClient();
+
+    const meta = await sheets.spreadsheets.get({
+      spreadsheetId,
+      fields: 'sheets.properties(sheetId,title,gridProperties.columnCount)',
+    });
+    const tab = (meta.data.sheets ?? []).find(
+      (s) => s.properties?.title === sheetName,
+    )?.properties;
+    const exists = !!tab;
+    if (!exists) {
+      await sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          requests: [
+            {
+              addSheet: {
+                properties: {
+                  title: sheetName,
+                  gridProperties: { frozenRowCount: 1 },
+                },
+              },
+            },
+          ],
+        },
+      });
+      this.logger.log(`Created sheet ${sheetName}`);
+    }
+
+    const current = exists
+      ? await this.getHeaders(spreadsheetId, sheetName)
+      : [];
+    const missing = columns.filter((c) => !current.includes(c.toLowerCase()));
+    if (missing.length) {
+      // A tab has a fixed number of columns (a new one: 26, a hand-made one: as many as were left): widen it first
+      const needed = current.length + missing.length;
+      const have = tab?.gridProperties?.columnCount ?? 26;
+      if (needed > have) {
+        let sheetId = tab?.sheetId;
+        if (sheetId === undefined || sheetId === null) {
+          const fresh = await sheets.spreadsheets.get({
+            spreadsheetId,
+            fields: 'sheets.properties(sheetId,title)',
+          });
+          sheetId = fresh.data.sheets?.find(
+            (s) => s.properties?.title === sheetName,
+          )?.properties?.sheetId;
+        }
+        await sheets.spreadsheets.batchUpdate({
+          spreadsheetId,
+          requestBody: {
+            requests: [
+              {
+                appendDimension: {
+                  sheetId,
+                  dimension: 'COLUMNS',
+                  length: needed - have,
+                },
+              },
+            ],
+          },
+        });
+      }
+      const from = this.numberToColumn(current.length + 1);
+      const to = this.numberToColumn(current.length + missing.length);
+      await sheets.spreadsheets.values.update({
+        spreadsheetId,
+        range: `${sheetName}!${from}1:${to}1`,
+        valueInputOption: 'RAW',
+        requestBody: { values: [missing] },
+      });
+      this.logger.log(
+        `Sheet ${sheetName}: added columns ${missing.join(', ')}`,
+      );
+    }
+    this.ensured.add(key);
   }
 
   private stringifyValue(val: unknown): string {

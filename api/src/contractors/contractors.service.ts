@@ -4,12 +4,16 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { SheetsSyncService } from '../google-sheets/sheets-sync.service';
 import { CreateContractorDto } from './dto/create-contractor.dto';
 import { UpdateContractorDto } from './dto/update-contractor.dto';
 
 @Injectable()
 export class ContractorsService {
-  constructor(private readonly prisma: PrismaService) { }
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly sheetsSync: SheetsSyncService,
+  ) { }
 
   async list() {
     return this.prisma.contractors.findMany({
@@ -29,7 +33,7 @@ export class ContractorsService {
       throw new BadRequestException('Kontrahent o takiej nazwie już istnieje');
     }
 
-    return this.prisma.contractors.create({
+    const created = await this.prisma.contractors.create({
       data: {
         name,
         tax_number,
@@ -41,6 +45,8 @@ export class ContractorsService {
         short_name: dto.shortName?.trim() || null,
       },
     });
+    this.sheetsSync.contractor(created.id);
+    return created;
   }
 
   async update(id: string, dto: UpdateContractorDto) {
@@ -106,10 +112,12 @@ export class ContractorsService {
       data.short_name = dto.shortName?.trim() || null;
     }
 
-    return this.prisma.contractors.update({
+    const updated = await this.prisma.contractors.update({
       where: { id },
       data,
     });
+    this.sheetsSync.contractor(id);
+    return updated;
   }
 
   async delete(id: string) {
@@ -136,8 +144,10 @@ export class ContractorsService {
       );
     }
 
-    return this.prisma.contractors.delete({
+    const deleted = await this.prisma.contractors.delete({
       where: { id },
     });
+    this.sheetsSync.contractorDeleted(id);
+    return deleted;
   }
 }

@@ -1,7 +1,8 @@
 import { Roles, Role } from '../auth/access';
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, Post } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleSheetsService } from './google-sheets.service';
+import { SheetsSyncService } from './sheets-sync.service';
 import {
   SheetConfig,
   SheetsProjectRow,
@@ -15,7 +16,14 @@ export class GoogleSheetsController {
   constructor(
     private readonly sheetsService: GoogleSheetsService,
     private readonly config: ConfigService,
+    private readonly sync: SheetsSyncService,
   ) {}
+
+  /** Writes all contractors, invoices, milestone invoices, hours plans and surcharges to their tabs */
+  @Post('resync')
+  resync() {
+    return this.sync.resyncAll();
+  }
 
   @Get('zakres-projects')
   async getZakresProjects(): Promise<ZakresProjectEntry[]> {

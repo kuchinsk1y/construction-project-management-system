@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { PrismaService } from '../prisma/prisma.service';
 import { GoogleSheetsService } from '../google-sheets/google-sheets.service';
-import { MailService } from '../mail/mail.service';
+import { SyncErrorsService } from '../google-sheets/sync-errors.service';
 import { ConfigService } from '@nestjs/config';
 
 export interface ProjectSyncJobData {
@@ -19,33 +19,14 @@ export class ProjectsSyncConsumer extends WorkerHost {
     private readonly prisma: PrismaService,
     private readonly sheetsService: GoogleSheetsService,
     private readonly config: ConfigService,
-    private readonly mailService: MailService,
+    private readonly syncErrors: SyncErrorsService,
   ) {
     super();
   }
 
-  private async handleSyncError(sheetName: string, action: string, error: unknown, syncData: any) {
-    const errMsg = error instanceof Error ? error.message : String(error);
-    
-    // Try to log to Postgres
-    try {
-      await this.prisma.google_sheets_sync_errors.create({
-        data: {
-          table_name: sheetName,
-          action: action,
-          error_message: errMsg,
-          payload: JSON.stringify(syncData),
-        }
-      });
-    } catch (dbErr) {}
-
-    // Send email
-    await this.mailService.sendSyncErrorEmail(
-      sheetName,
-      action,
-      errMsg,
-      JSON.stringify(syncData, null, 2)
-    );
+  /** Failed write to Google Sheets: database, errors sheet and e-mail (never throws) */
+  private async handleSyncError(sheetName: string, action: string, error: unknown, syncData: unknown) {
+    await this.syncErrors.report(sheetName, action, error, syncData);
   }
 
   async process(job: Job<ProjectSyncJobData, any, string>): Promise<any> {
