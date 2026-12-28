@@ -120,12 +120,6 @@ export function HoursReportPage() {
         </ErrorNote>
       ) : null}
 
-      {shown?.source === 'none' ? (
-        <p className="rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-2.5 text-sm text-[var(--muted-foreground)]">
-          Godziny pojawią się, gdy zapis dnia z formularza zacznie działać. Na razie widać nieobecności z TMA: urlopy, choroby i zwolnienia.
-        </p>
-      ) : null}
-
       <Legend threshold={data?.overtimeThreshold ?? 12} />
 
       {loading && !shown ? (

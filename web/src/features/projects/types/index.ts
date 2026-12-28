@@ -115,6 +115,9 @@ export type ApiWorkType = {
   percentage: number | null
   totalQuantity: number
   actualQuantity?: number
+  /** First and last day with a daily report (null = never reported) */
+  firstReportDate?: string | null
+  lastReportDate?: string | null
   plannedStart: string | null
   plannedEnd: string | null
 }

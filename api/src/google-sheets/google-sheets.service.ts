@@ -287,6 +287,51 @@ export class GoogleSheetsService {
   }
 
   /**
+   * Appends records under the sheet's own header row (columns are matched by name, case-insensitive;
+   * columns without a value stay empty). Numbers stay numbers, so the sheet's locale does not matter.
+   * One read of the headers and one append.
+   */
+  async appendByHeaders(
+    spreadsheetId: string,
+    sheetName: string,
+    records: Array<Record<string, string | number | null>>,
+  ): Promise<void> {
+    if (records.length === 0) return;
+    const tab = `'${sheetName.replace(/'/g, "''")}'`;
+    const sheets = this.getSheetsClient();
+    const head = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: `${tab}!1:1`,
+    });
+    const headers = (head.data.values?.[0] ?? []).map((h) =>
+      String(h).trim().toLowerCase(),
+    );
+    if (!headers.length)
+      throw new Error(`Sheet "${sheetName}" has no header row`);
+    const unknown = Object.keys(records[0]).filter(
+      (k) => !headers.includes(k.toLowerCase()),
+    );
+    if (unknown.length)
+      throw new Error(
+        `Sheet "${sheetName}" has no column: ${unknown.join(', ')}`,
+      );
+
+    const values = records.map((r) => {
+      const byName = new Map(
+        Object.entries(r).map(([k, v]) => [k.toLowerCase(), v]),
+      );
+      return headers.map((h) => byName.get(h) ?? '');
+    });
+    await sheets.spreadsheets.values.append({
+      spreadsheetId,
+      range: `${tab}!A:A`,
+      valueInputOption: 'USER_ENTERED',
+      insertDataOption: 'INSERT_ROWS',
+      requestBody: { values },
+    });
+  }
+
+  /**
    * Writes many records in one go: rows whose "id" is already in the sheet are updated with a single
    * batch request, the rest are appended with a single append. Three or four API calls in total,
    * instead of several per record.

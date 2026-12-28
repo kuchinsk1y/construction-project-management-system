@@ -12,7 +12,13 @@ export type FormRow = {
   note: string
 }
 
-export type WorkerEntry = { key: string; rating: number; rows: FormRow[] }
+export type WorkerEntry = {
+  key: string
+  rating: number
+  rows: FormRow[]
+  /** Cleared by the foreman: empty rows stay empty (TMA suggestions are not put back) */
+  cleared?: boolean
+}
 /** The foreman's own day: like a worker's row (project work type + hours) */
 export type ForemanEntry = { projectId: string; workType: string; hours: string; note: string }
 export type FormState = { foreman: ForemanEntry; workers: WorkerEntry[] }
@@ -64,7 +70,7 @@ export function suggestedHours(checkIns: CheckIn[]): string {
     if (!Number.isFinite(h) || h <= 0) return ''
     hours += h
   }
-  return hours > 0 ? String(Math.round(hours * 2) / 2) : ''
+  return hours > 0 ? String(Math.min(Math.round(hours * 2) / 2, MAX_DAY_HOURS)) : ''
 }
 
 /** Work type chosen in TMA on that project, when it is one of the project's work types */
@@ -92,6 +98,10 @@ export const startRows = (worker: Pick<Crew, 'checkIns'>, projects: DayForm['pro
 /** Another work type on the same project: a clean line (no work type, hours or note copied) */
 export const nextRow = (projectId: string): FormRow => ({ ...emptyRow(), projectId })
 
+/** «Wyczyść»: one empty line per project he checked in on (no work type, hours or note from TMA) */
+export const clearedRows = (worker: Pick<Crew, 'checkIns'>, projects: DayForm['projects']) =>
+  workBlocks(worker, projects).map((b) => nextRow(b.projectId))
+
 /** Project most of the crew works on: the foreman's card starts with it */
 export function mainProject(form: DayForm): string {
   const counts = new Map<string, number>()
@@ -103,7 +113,7 @@ export function mainProject(form: DayForm): string {
 }
 
 /** Rows of a saved draft fitted to today's check-ins: each block keeps what the foreman typed, new blocks start from TMA */
-function rowsFromDraft(saved: FormRow[], blocks: WorkBlock[], projects: DayForm['projects']): FormRow[] {
+function rowsFromDraft(saved: FormRow[], blocks: WorkBlock[], projects: DayForm['projects'], cleared = false): FormRow[] {
   const fixed = saved.map((old) => {
     const legacy = old as FormRow & { surchargeId?: string }
     const r: FormRow = { ...old, surchargeIds: Array.isArray(old.surchargeIds) ? old.surchargeIds : legacy.surchargeId ? [legacy.surchargeId] : [] }
@@ -113,8 +123,8 @@ function rowsFromDraft(saved: FormRow[], blocks: WorkBlock[], projects: DayForm[
   })
   return blocks.flatMap((block) => {
     const rows = fixed.filter((r) => r.projectId === block.projectId)
-    if (!rows.length) return [startRow(block, projects)]
-    if (rows.length !== 1) return rows
+    if (!rows.length) return [cleared ? nextRow(block.projectId) : startRow(block, projects)]
+    if (rows.length !== 1 || cleared) return rows
     // A draft from before TMA had the data gets it now; what the foreman typed stays
     const [row] = rows
     return [
@@ -148,7 +158,8 @@ export function initialState(form: DayForm, draft: FormState | null): FormState 
       return {
         key: w.key,
         rating: saved?.rating ?? 0,
-        rows: saved?.rows.length ? rowsFromDraft(saved.rows, blocks, form.projects) : blocks.map((b) => startRow(b, form.projects)),
+        cleared: saved?.cleared,
+        rows: saved?.rows.length ? rowsFromDraft(saved.rows, blocks, form.projects, saved.cleared) : blocks.map((b) => startRow(b, form.projects)),
       }
     }),
   }
@@ -160,10 +171,23 @@ export const toNumber = (value: string) => {
 }
 export const sumHours = (rows: FormRow[]) => rows.reduce((s, r) => s + (isServiceValue(r.workType) ? 0 : toNumber(r.hours)), 0)
 
-/** Hours typed into a row: not negative, step 0.5. No daily limit — the foreman writes what was worked. */
-export function clampHours(raw: string): string {
+/** A person works at most this many hours a day (all rows of the card together) */
+export const MAX_DAY_HOURS = 16
+
+/** Hours a row may still take: the day limit minus the other rows of the same card */
+export const rowHoursLimit = (rows: FormRow[], rowId: string) =>
+  Math.max(0, MAX_DAY_HOURS - sumHours(rows.filter((r) => r.id !== rowId)))
+
+/** While typing: only digits and a separator, never above the limit (the field just stops at it) */
+export function typedHours(raw: string, max = MAX_DAY_HOURS): string {
+  const clean = raw.replace(/[^\d.,]/g, '')
+  return clean !== '' && toNumber(clean) > max ? String(max) : clean
+}
+
+/** Hours of a row when leaving the field: not negative, step 0.5, at most the limit */
+export function clampHours(raw: string, max = MAX_DAY_HOURS): string {
   if (raw.trim() === '') return ''
-  return String(Math.round(Math.max(toNumber(raw), 0) * 2) / 2)
+  return String(Math.min(Math.round(Math.max(toNumber(raw), 0) * 2) / 2, Math.floor(max * 2) / 2))
 }
 
 export function kindOfValue(value: string, serviceKinds: Array<{ name: string; kind: RowKind }>): RowKind | null {
@@ -194,6 +218,7 @@ export function validate(form: DayForm, state: FormState): Problems {
   if (!f.projectId) add('foreman', 'Wybierz obiekt', 'project')
   if (!f.workType) add('foreman', 'Wybierz rodzaj', 'workType')
   if (toNumber(f.hours) <= 0) add('foreman', 'Godziny muszą być większe niż 0', 'hours')
+  if (toNumber(f.hours) > MAX_DAY_HOURS) add('foreman', `Najwięcej ${MAX_DAY_HOURS} h`, 'hours')
 
   const crew = new Map(form.crew.map((w) => [w.key, w]))
   for (const entry of state.workers) {
@@ -206,6 +231,7 @@ export function validate(form: DayForm, state: FormState): Problems {
       if (!row.workType) add(entry.key, 'Wybierz rodzaj', `${row.id}|workType`)
       if (!service && !row.projectId) add(entry.key, 'Brak odbicia na obiekcie — wpisz nieobecność', `${row.id}|project`)
       if (!service && row.workType && toNumber(row.hours) <= 0) add(entry.key, 'Godziny muszą być większe niż 0', `${row.id}|hours`)
+      if (!service && sumHours(entry.rows) > MAX_DAY_HOURS) add(entry.key, `Razem ponad ${MAX_DAY_HOURS} h`, `${row.id}|hours`)
     }
   }
 

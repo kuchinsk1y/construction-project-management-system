@@ -7,7 +7,6 @@ import {
   Coffee,
   ArrowLeft,
   ArrowUpAZ,
-  CheckCircle2,
   ChevronDown,
   Copy,
   Eraser,
@@ -25,6 +24,8 @@ import {
   Thermometer,
   Trash2,
   User,
+  Check,
+  CheckCircle2,
   UserMinus,
   UserX,
 } from 'lucide-react'
@@ -34,13 +35,18 @@ import { FloatInput } from '@/components/FloatField'
 import { DatePicker } from '@/components/DatePicker'
 import { Select } from '@/components/Select'
 import { ErrorNote } from '@/components/ui'
+import { DayConfirmStep } from './DayConfirmStep'
+import type { SubmitDayResult } from '@/lib/api'
 import { brigadeApi, type DayForm, type RowKind } from '@/lib/api'
 import {
   canRate,
   clampHours,
+  MAX_DAY_HOURS,
+  rowHoursLimit,
+  typedHours,
   initialState,
   nextRow,
-  startRows,
+  clearedRows,
   workBlocks,
   isServiceValue,
   kindOfValue,
@@ -83,15 +89,20 @@ export function DayFormPage() {
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>('name-asc')
-  const [problems, setProblems] = useState<Problems | null>(null)
-  const [ready, setReady] = useState(false)
+  /** After the first «Zapisz» the errors follow the cards: a fixed field stops being red at once */
+  const [checked, setChecked] = useState(false)
+
+  /** «Zapisz» on valid cards opens the works of the day (second step, as in ST_BR) */
+  const [step, setStep] = useState<'cards' | 'works'>('cards')
+  /** Day just written («Zapisz» of the second step) */
+  const [saved, setSaved] = useState<(SubmitDayResult & { date: string }) | null>(null)
 
   const load = useCallback(
     async (d: string) => {
       setLoading(true)
       setError('')
-      setProblems(null)
-      setReady(false)
+      setChecked(false)
+      setStep('cards')
       try {
         const data = await brigadeApi.dayForm(d)
         setForm(data)
@@ -140,7 +151,6 @@ export function DayFormPage() {
 
   const updateWorker = useCallback((key: string, change: (entry: WorkerEntry) => WorkerEntry) => {
     setState((s) => (s ? { ...s, workers: s.workers.map((w) => (w.key === key ? change(w) : w)) } : s))
-    setReady(false)
   }, [])
 
   const onVacationOrGone = (w: Crew | undefined) => !!w?.status
@@ -162,22 +172,28 @@ export function DayFormPage() {
         const copy: FormRow = {
           ...target,
           workType: source.workType,
-          hours: service ? '' : source.hours,
+          hours: service ? '' : clampHours(source.hours, rowHoursLimit(w.rows, target.id)),
           surchargeIds: service ? [] : source.surchargeIds,
           note: service ? '' : source.note,
         }
         return { ...w, rows: w.rows.map((r) => (r.id === target.id ? copy : r)) }
       }),
     })
-    setReady(false)
   }
 
   const [confirmClear, setConfirmClear] = useState(false)
   const clearAll = () => {
     if (!form || !state) return
-    setState(initialState(form, null))
-    setProblems(null)
-    setReady(false)
+    // Everything typed goes, TMA suggestions too: cards start empty (absences from TMA stay, they have no cards)
+    const fresh = initialState(form, null)
+    setState({
+      foreman: { ...fresh.foreman, workType: '', hours: '', note: '' },
+      workers: fresh.workers.map((w) => {
+        const worker = crewByKey.get(w.key)
+        return worker ? { ...w, rating: 0, cleared: true, rows: clearedRows(worker, form.projects) } : w
+      }),
+    })
+    setChecked(false)
     setConfirmClear(false)
   }
   const closeConfirm = useCallback(() => setConfirmClear(false), [])
@@ -199,11 +215,17 @@ export function DayFormPage() {
     })
   }
 
+  const problems = useMemo<Problems | null>(() => (checked && form && state ? validate(form, state) : null), [checked, form, state])
+
   const submit = () => {
     if (!form || !state) return
     const result = validate(form, state)
-    setProblems(result)
-    setReady(result.count === 0 && !form.alreadyFilled)
+    setChecked(true)
+    if (result.count === 0 && !form.alreadyFilled && form.dayOpen) {
+      setStep('works')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      return
+    }
     if (result.count > 0) {
       const first = [...result.cards.keys()][0]
       document.querySelector(`[data-card="${CSS.escape(first)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
@@ -219,24 +241,30 @@ export function DayFormPage() {
 
   return (
     <div className="space-y-3 pb-24 sm:pb-0">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 gap-y-3 sm:grid-cols-[1fr_auto_1fr]">
+        <div className="min-w-0">
           <Link to="/dziennik" className="-my-2 mb-0 inline-flex items-center gap-1 py-2 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)]">
             <ArrowLeft className="size-3.5" />
             Historia
           </Link>
-          <h1 className="text-xl font-semibold tracking-tight">Dodaj wpis</h1>
+          <h1 className="text-xl font-semibold tracking-tight">{step === 'works' ? 'Roboty dnia' : 'Dodaj wpis'}</h1>
         </div>
 
+        <Steps step={step} />
+
         {/* Date: only days TMA opens can be picked */}
+        <div className="col-span-2 flex sm:col-span-1 sm:justify-end">
         <DatePicker
           value={date}
           onChange={setDate}
+          disabled={step === 'works'}
+          disabledHint="Dzień jest już wybrany. Wróć do kart, aby zmienić datę."
           onFirstLoad={(calendar) => {
             if (calendar?.suggestedDate) setDate(calendar.suggestedDate)
             setDateReady(true)
           }}
         />
+        </div>
       </div>
 
       {error ? (
@@ -253,7 +281,11 @@ export function DayFormPage() {
           <b>Ten dzień jest zamknięty do wpisu.</b> Wybierz w kalendarzu dzień zaznaczony jako dostępny.
         </Banner>
       ) : null}
-      {form?.alreadyFilled ? (
+      {saved && saved.date === date ? (
+        <Banner tone="success" icon={CheckCircle2}>
+          <b>Dzień zapisany.</b> {saved.lines} {saved.lines === 1 ? 'wiersz' : 'wierszy'}, {fmtHours(saved.hours)} h, {saved.works} rob. — dane są w ERP.
+        </Banner>
+      ) : form?.alreadyFilled ? (
         <Banner tone="destructive" icon={AlertTriangle}>
           <b>Dane na wybraną datę już istnieją.</b> Wpis za {date.split('-').reverse().join('.')} został już zapisany — wybierz inny dzień.
         </Banner>
@@ -263,6 +295,31 @@ export function DayFormPage() {
           {w}
         </Banner>
       ))}
+      {step === 'works' && form && state ? (
+        <DayConfirmStep
+          form={form}
+          state={state}
+          userId={userId}
+          onBack={() => setStep('cards')}
+          onSaved={(result) => {
+            // Written: the drafts go, the form is read again (now it shows the day as written)
+            writeDraft(userId, form.date, null)
+            setSaved({ ...result, date: form.date })
+            window.scrollTo({ top: 0, behavior: 'smooth' })
+            void load(form.date)
+          }}
+        />
+      ) : form?.alreadyFilled ? (
+        // Written days are not edited here: what was sent is in «Historia»
+        <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-4 py-10 text-center text-sm text-[var(--muted-foreground)]">
+          Ten dzień jest już zapisany.{' '}
+          <Link to="/dziennik" className="font-medium text-[var(--primary)] hover:underline">
+            Zobacz historię
+          </Link>{' '}
+          albo wybierz inny dzień w kalendarzu.
+        </div>
+      ) : (
+        <>
       {form ? <NotWorking crew={form.crew} isToday={date === todayIso()} /> : null}
 
       {/* Toolbar */}
@@ -322,12 +379,6 @@ export function DayFormPage() {
           {problems.cards.size > 6 ? ` i ${problems.cards.size - 6} więcej` : ''}
         </Banner>
       ) : null}
-      {ready ? (
-        <Banner tone="success" icon={CheckCircle2}>
-          <b>Formularz jest poprawny:</b> {totals.people} prac., {fmtHours(totals.hours)} h. Zapis do ERP i potwierdzenie ilości robót pojawią się w kolejnym
-          kroku — na razie nic nie jest wysyłane.
-        </Banner>
-      ) : null}
 
       {loading && !state ? (
         <div className="space-y-2">
@@ -344,7 +395,6 @@ export function DayFormPage() {
             name={[user?.firstName, user?.lastName].filter(Boolean).join(' ')}
             onChange={(foreman) => {
               setState((s) => (s ? { ...s, foreman } : s))
-              setReady(false)
             }}
           />
           {visible.map(({ entry, worker }) => (
@@ -401,6 +451,9 @@ export function DayFormPage() {
         </div>
       ) : null}
 
+        </>
+      )}
+
       <ConfirmDialog
         open={confirmClear}
         tone="danger"
@@ -414,7 +467,7 @@ export function DayFormPage() {
                 godziny, dopłaty i oceny.
               </>
             ) : (
-              'Wszystkie karty wrócą do stanu początkowego.'
+              'Wszystkie karty zostaną wyczyszczone, także podpowiedzi z odbić.'
             )}{' '}
             Urlopy, choroby i zwolnienia z TMA zostaną, a obiekty brygady wybiorą się ponownie.
           </>
@@ -428,6 +481,40 @@ export function DayFormPage() {
 }
 
 // --- cards ---
+
+/** 1 Karty → 2 Roboty: centred under the title row on phones, in the middle of it on wider screens */
+function Steps({ step }: { step: 'cards' | 'works' }) {
+  const item = (n: number, label: string, active: boolean, done: boolean) => (
+    <span
+      aria-current={active ? 'step' : undefined}
+      className={`inline-flex items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[13px] font-medium transition-colors sm:gap-2 sm:py-1 sm:pl-1 sm:pr-3 sm:text-sm ${
+        active ? 'bg-[color-mix(in_oklch,var(--primary)_12%,transparent)] text-[var(--foreground)]' : 'text-[var(--muted-foreground)]'
+      }`}
+    >
+      <span
+        className={`flex size-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors sm:size-6 sm:text-xs ${
+          active
+            ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-sm'
+            : done
+              ? 'bg-[color-mix(in_oklch,var(--primary)_18%,transparent)] text-[var(--primary)]'
+              : 'bg-[var(--muted)]'
+        }`}
+      >
+        {done ? <Check className="size-3.5" strokeWidth={3} /> : n}
+      </span>
+      {label}
+    </span>
+  )
+  return (
+    <nav aria-label="Kroki" className="flex justify-end sm:justify-center">
+      <div className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--card)] p-1 shadow-sm">
+        {item(1, 'Karty', step === 'cards', step === 'works')}
+        <span className={`h-0.5 w-3 rounded-full transition-colors sm:w-6 ${step === 'works' ? 'bg-[var(--primary)]' : 'bg-[var(--border)]'}`} />
+        {item(2, 'Roboty', step === 'works', false)}
+      </div>
+    </nav>
+  )
+}
 
 function ForemanCard({
   form,
@@ -487,7 +574,7 @@ function ForemanCard({
           inputMode="decimal"
           hint="np. 8"
           value={value.hours}
-          onChange={(e) => onChange({ ...value, hours: e.target.value.replace(/[^\d.,]/g, '') })}
+          onChange={(e) => onChange({ ...value, hours: typedHours(e.target.value) })}
           onBlur={(e) => onChange({ ...value, hours: clampHours(e.target.value) })}
         />
         <FloatInput
@@ -594,7 +681,7 @@ const WorkerCard = memo(function WorkerCard({
               <span
                 className="ml-1 whitespace-nowrap text-xs font-semibold tabular-nums text-[var(--muted-foreground)]"
               >
-                Razem: {fmtHours(total)} h
+                Razem: {fmtHours(total)} / {MAX_DAY_HOURS} h
               </span>
             ) : null}
           </div>
@@ -602,7 +689,7 @@ const WorkerCard = memo(function WorkerCard({
         {!worker.status ? (
           <button
             type="button"
-            onClick={() => set((e) => ({ ...e, rating: 0, rows: startRows(worker, form.projects) }))}
+            onClick={() => set((e) => ({ ...e, rating: 0, cleared: true, rows: clearedRows(worker, form.projects) }))}
             title="Wyczyść kartę"
             aria-label="Wyczyść kartę"
             className="col-start-3 row-start-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 text-xs font-medium transition hover:bg-[var(--muted)] sm:h-8"
@@ -666,8 +753,9 @@ const WorkerCard = memo(function WorkerCard({
                         hint="np. 8"
                         disabled={service}
                         value={service ? '0' : row.hours}
-                        onChange={(e) => setRow(row.id, { hours: e.target.value.replace(/[^\d.,]/g, '') })}
-                        onBlur={(e) => setRow(row.id, { hours: clampHours(e.target.value) })}
+                        title={`Najwięcej ${fmtHours(rowHoursLimit(entry.rows, row.id))} h (razem ${MAX_DAY_HOURS} h na osobę)`}
+                        onChange={(e) => setRow(row.id, { hours: typedHours(e.target.value, rowHoursLimit(entry.rows, row.id)) })}
+                        onBlur={(e) => setRow(row.id, { hours: clampHours(e.target.value, rowHoursLimit(entry.rows, row.id)) })}
                       />
                       <Select
                         label="Warunki"

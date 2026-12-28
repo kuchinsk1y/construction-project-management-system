@@ -89,6 +89,8 @@ export function WorkspaceShell({ onLogout, theme, themePreset, onThemePresetChan
         if (item.key === 'users') return canViewUsers
         if (item.key === 'contractors') return isAdminOrDirector || isFinancialDirector || isProjectManager
         if (item.key === 'departments') return canViewDepartments
+        // Diaries of all sites and the base check list: operational director (and admin)
+        if (item.key === 'sites') return isAdminOrDirector
         if (isContractor && item.key === 'works') return false
         return true
       }),

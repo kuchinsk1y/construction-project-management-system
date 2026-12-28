@@ -30,7 +30,9 @@ model User {
   user_roles                          user_roles[]
   contractors                         contractors?                 @relation(fields: [contractor_id], references: [id])
 
-  invoices_created invoices[] @relation("invoices_created_byTousers")
+  invoices_created          invoices[]              @relation("invoices_created_byTousers")
+  daily_reports_responsible daily_reports[]         @relation("daily_reports_responsible")
+  brigade_notifications     brigade_notifications[] @relation("brigade_notifications_recipient")
 
   @@map("users")
 }
@@ -102,16 +104,28 @@ model currencies {
 }
 
 model daily_reports {
-  id                 String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  report_date        DateTime           @db.Date
-  project_id         String             @db.Uuid
-  work_type_id       String             @db.Uuid
+  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  report_date        DateTime             @db.Date
+  project_id         String               @db.Uuid
+  work_type_id       String               @db.Uuid
   actual_workers     Int?
-  actual_hours       Decimal?           @db.Decimal(10, 2)
-  actual_quantity    Decimal?           @db.Decimal(18, 2)
-  deleted_at         DateTime?          @db.Timestamptz(0)
-  projects           projects           @relation(fields: [project_id], references: [id], onDelete: Cascade)
-  project_work_types project_work_types @relation(fields: [work_type_id], references: [id], onDelete: Cascade)
+  actual_hours       Decimal?             @db.Decimal(10, 2)
+  actual_quantity    Decimal?             @db.Decimal(18, 2)
+  /// Remarks of the foreman about this work on that day
+  note               String               @default("") @db.VarChar(2000)
+  /// ERP user responsible for the work (foreman of its department on the project, or the project manager)
+  responsible_id     Int?
+  /// Day sent from the brigade app (who and when); null for reports entered otherwise
+  day_report_id      String?              @db.Uuid
+  created_at         DateTime             @default(now()) @db.Timestamptz(6)
+  deleted_at         DateTime?            @db.Timestamptz(0)
+  projects           projects             @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  project_work_types project_work_types   @relation(fields: [work_type_id], references: [id], onDelete: Cascade)
+  responsible        User?                @relation("daily_reports_responsible", fields: [responsible_id], references: [id], onDelete: SetNull)
+  brigade_day        brigade_day_reports? @relation(fields: [day_report_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id, report_date])
+  @@index([day_report_id])
 }
 
 model departments {
@@ -321,6 +335,10 @@ model projects {
   planned_expenses                 planned_expenses[]
   project_department_foremen       project_department_foremen[]
   project_departments              project_departments[]
+  checklist_items                  project_checklist_items[]
+  diary_documents                  project_diary_documents[]
+  diary_materials                  project_diary_materials[]
+  diary_entries                    project_diary_entries[]
   project_hours_plan               project_hours_plan?
   project_status_history           project_status_history[]
   project_work_types               project_work_types[]
@@ -433,9 +451,16 @@ model brigade_sessions {
 model work_hours {
   id                  String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   created_at          DateTime               @default(now()) @db.Timestamptz(6)
+  /// Day of the foreman this line was sent with
+  day_report_id       String                 @db.Uuid
   work_date           DateTime               @db.Date
-  project_id          String                 @db.Uuid
-  work_type_id        String                 @db.Uuid
+  /// ERP project; null for "Serwis" (no ERP project)
+  project_id          String?                @db.Uuid
+  /// ERP work type; null for the fixed PV list of "Serwis"
+  work_type_id        String?                @db.Uuid
+  /// Names as they were that day (like the worker's data below); "Serwis" and the PV list have no ERP row
+  project_name        String                 @db.VarChar(255)
+  work_type_name      String                 @db.VarChar(255)
   /// Foreman (TMA manager) who wrote the day
   manager_id          Int?
   manager_name        String?                @db.VarChar(255)
@@ -444,14 +469,20 @@ model work_hours {
   worker_name         String                 @db.VarChar(255)
   worker_company_name String                 @db.VarChar(255)
   position            String                 @default("") @db.VarChar(255)
-  /// TMA work day event (the QR check-in) the hours come from; several lines (work types) can share one
-  work_day_event_id   String                 @db.Uuid
-  hours               Int
+  /// TMA work day event (the QR check-in) the hours come from; several lines (work types) can share one.
+  /// Null on the foreman's own line (he does not check in)
+  work_day_event_id   String?                @db.Uuid
+  /// Hours of the line, step 0.5
+  hours               Decimal                @db.Decimal(4, 1)
+  /// Hourly rate of the worker on that day (TMA); null = unknown (e.g. agency)
+  rate                Decimal?               @db.Decimal(10, 2)
   note                String                 @default("") @db.VarChar(2000)
-  projects            projects               @relation(fields: [project_id], references: [id])
-  project_work_types  project_work_types     @relation(fields: [work_type_id], references: [id])
+  projects            projects?              @relation(fields: [project_id], references: [id], onDelete: Restrict)
+  project_work_types  project_work_types?    @relation(fields: [work_type_id], references: [id], onDelete: Restrict)
+  brigade_day         brigade_day_reports    @relation(fields: [day_report_id], references: [id], onDelete: Cascade)
   surcharges          work_hour_surcharges[]
 
+  @@index([day_report_id])
   @@index([work_date, manager_id])
   @@index([worker_id, work_date])
   @@index([project_id, work_date])
@@ -469,4 +500,149 @@ model work_hour_surcharges {
 
   @@id([work_hour_id, surcharge_id])
   @@index([surcharge_id])
+}
+
+/// One day sent by a foreman from the brigade app («Zapisz»): its worker lines are in work_hours,
+/// the quantities of the works in daily_reports. One per foreman and day; the id comes from the app (safe to resend).
+model brigade_day_reports {
+  id               String                  @id @db.Uuid
+  work_date        DateTime                @db.Date
+  /// Foreman in TMA
+  manager_id       Int
+  manager_name     String                  @db.VarChar(255)
+  created_at       DateTime                @default(now()) @db.Timestamptz(6)
+  /// When the day reached the ST_BR Google sheets; null = not (yet) written there
+  sheets_synced_at DateTime?               @db.Timestamptz(6)
+  work_hours       work_hours[]
+  daily_reports    daily_reports[]
+  notifications    brigade_notifications[]
+
+  @@unique([manager_id, work_date])
+}
+
+/// «Potwierdzenie robót» sent to Telegram after a brigade day is written (as ST_BR did):
+/// one message per project × department, to the person responsible for those works.
+model brigade_notifications {
+  id                 String              @id @default(uuid()) @db.Uuid
+  day_report_id      String              @db.Uuid
+  /// Id of the row in the ST_BR notification_logs sheet (numeric text, as ST_BR made it)
+  log_id             String              @db.VarChar(20)
+  project_id         String              @db.Uuid
+  project_name       String              @db.VarChar(255)
+  department_id      BigInt?
+  /// The person who confirms; null = no ERP user responsible
+  recipient_id       Int?
+  recipient_name     String              @db.VarChar(255)
+  recipient_telegram BigInt?
+  /// Foreman who wrote the day (TMA) and his Telegram, for the answer
+  foreman_name       String              @db.VarChar(255)
+  foreman_telegram   BigInt?
+  /// Chat and message the buttons are on (the chat differs from the recipient's outside production)
+  chat_id            BigInt?
+  message_id         Int?
+  message            String
+  /// sent | failed | approved | declined
+  status             String              @db.VarChar(20)
+  error              String?
+  decided_at         DateTime?           @db.Timestamptz(6)
+  created_at         DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime            @default(now()) @updatedAt @db.Timestamptz(6)
+  day_report         brigade_day_reports @relation(fields: [day_report_id], references: [id], onDelete: Cascade)
+  recipient          User?               @relation("brigade_notifications_recipient", fields: [recipient_id], references: [id], onDelete: SetNull)
+
+  @@index([day_report_id])
+}
+
+/// Standard check list a new project starts with. Set from a project («Ustaw jako standard»);
+/// after the copy each project manages its own list.
+model checklist_template_items {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// Group heading, e.g. «Prace organizacyjne»; groups keep the order of their first question
+  section    String   @db.VarChar(200)
+  text       String   @db.VarChar(500)
+  sort_order Int
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+}
+
+/// Check list of one project. Managed in the project itself (add, reword, move, delete) — other projects are not affected.
+model project_checklist_items {
+  id          String    @id @default(uuid()) @db.Uuid
+  project_id  String    @db.Uuid
+  section     String    @db.VarChar(200)
+  text        String    @db.VarChar(500)
+  sort_order  Int
+  /// null = no answer yet, true = TAK, false = NIE
+  answer      Boolean?
+  done_date   DateTime? @db.Date
+  note        String?
+  answered_by String?   @db.VarChar(255)
+  answered_at DateTime? @db.Timestamptz(6)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  project     projects  @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id])
+}
+
+/// Dziennik → «Projekty i dokumenty»: which designs / documents the site has received
+model project_diary_documents {
+  id            String    @id @default(uuid()) @db.Uuid
+  project_id    String    @db.Uuid
+  name          String    @db.VarChar(255)
+  received_date DateTime? @db.Date
+  /// null = not decided, true = TAK, false = NIE
+  approved      Boolean?
+  note          String?
+  created_by    String?   @db.VarChar(255)
+  created_at    DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  project       projects  @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id])
+}
+
+/// Dziennik → «Dostawy materiałów»: a material, how much the design needs, and its deliveries
+model project_diary_materials {
+  id               String                     @id @default(uuid()) @db.Uuid
+  project_id       String                     @db.Uuid
+  name             String                     @db.VarChar(255)
+  unit             String?                    @db.VarChar(30)
+  planned_quantity Decimal                    @db.Decimal(14, 3)
+  created_at       DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at       DateTime                   @default(now()) @updatedAt @db.Timestamptz(6)
+  project          projects                   @relation(fields: [project_id], references: [id], onDelete: Cascade)
+  deliveries       project_diary_deliveries[]
+
+  @@index([project_id])
+}
+
+model project_diary_deliveries {
+  id            String                  @id @default(uuid()) @db.Uuid
+  material_id   String                  @db.Uuid
+  delivery_date DateTime                @db.Date
+  quantity      Decimal                 @db.Decimal(14, 3)
+  note          String?
+  created_by    String?                 @db.VarChar(255)
+  created_at    DateTime                @default(now()) @db.Timestamptz(6)
+  material      project_diary_materials @relation(fields: [material_id], references: [id], onDelete: Cascade)
+
+  @@index([material_id])
+}
+
+/// Dziennik → «Wpisy»: what happened on site on a day. A problem stays open until someone marks it solved.
+model project_diary_entries {
+  id          String    @id @default(uuid()) @db.Uuid
+  project_id  String    @db.Uuid
+  entry_date  DateTime  @db.Date
+  text        String
+  is_problem  Boolean   @default(false)
+  resolved_at DateTime? @db.Timestamptz(6)
+  resolved_by String?   @db.VarChar(255)
+  author_id   Int?
+  author_name String    @db.VarChar(255)
+  created_at  DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime  @default(now()) @updatedAt @db.Timestamptz(6)
+  project     projects  @relation(fields: [project_id], references: [id], onDelete: Cascade)
+
+  @@index([project_id, entry_date])
 }

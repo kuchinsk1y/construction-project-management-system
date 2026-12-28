@@ -1081,13 +1081,15 @@ export class ProjectsService {
       include: {
         milestones: { select: { id: true, milestone_no: true } },
         departments: { select: { id: true, name: true } },
-        daily_reports: { select: { actual_quantity: true }, where: { deleted_at: null } },
+        daily_reports: { select: { actual_quantity: true, report_date: true }, where: { deleted_at: null } },
       },
       orderBy: { created_at: 'desc' },
     });
 
     return rows.map((w) => {
       const actualQuantity = w.daily_reports.reduce((sum, dr) => sum + (dr.actual_quantity ? Number(dr.actual_quantity) : 0), 0);
+      // First and last day it was really done (daily reports, brigade app included)
+      const reportDays = w.daily_reports.map((dr) => dr.report_date.toISOString().slice(0, 10)).sort();
       
       return {
         id: w.id,
@@ -1101,6 +1103,8 @@ export class ProjectsService {
         percentage: w.percentage ? Number(w.percentage) : null,
         totalQuantity: w.total_quantity ? Number(w.total_quantity) : 0,
         actualQuantity,
+        firstReportDate: reportDays[0] ?? null,
+        lastReportDate: reportDays[reportDays.length - 1] ?? null,
         plannedStart: w.planned_start
           ? w.planned_start.toISOString().split('T')[0]
           : null,

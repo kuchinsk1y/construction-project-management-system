@@ -1,5 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
-import { BriefcaseBusiness, Building2, Settings2, UsersRound, LayoutDashboard, Network } from 'lucide-react'
+import { BriefcaseBusiness, Building2, Settings2, UsersRound, LayoutDashboard, Network, HardHat } from 'lucide-react'
 
 import type { WorkspaceSection } from '@/features/workspace/types'
 
@@ -12,6 +12,7 @@ export type WorkspaceNavItem = {
 export const workspaceNavigation: WorkspaceNavItem[] = [
   { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { key: 'projects', label: 'Projekty', icon: BriefcaseBusiness },
+  { key: 'sites', label: 'Budowy', icon: HardHat },
   // { key: 'works', label: 'Zakres prac', icon: ClipboardList },
   { key: 'contractors', label: 'Kontrahenci', icon: Building2 },
   { key: 'departments', label: 'Działy', icon: Network },

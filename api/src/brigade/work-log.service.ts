@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { BrigadeForeman } from '../auth/access';
+import { PrismaService } from '../prisma/prisma.service';
 
 export const WORK_LOG_MAX_DAYS = 14;
 
@@ -19,8 +20,8 @@ export type WorkLogRow = {
 export type WorkLog = {
   from: string;
   to: string;
-  /** "none": entries are not stored yet (they will be in ERP), so there are no days */
-  source: 'none' | 'erp';
+  /** "erp": days sent with «Zapisz» (brigade_day_reports + work_hours) */
+  source: 'erp';
   generatedAt: string;
   days: Array<{
     date: string;
@@ -37,19 +38,67 @@ export type WorkLog = {
 };
 
 /**
- * History of the foreman's entries, grouped by day → worker → rows.
- * Entries are not saved anywhere yet (the Google journal of ST_BR is no longer read),
- * so the answer has no days until they are stored in ERP. The format stays the same.
+ * History of the foreman's days sent with «Zapisz» (ERP), newest first, grouped by day → person → rows.
+ * His own line is one of the people. Ratings are not stored yet (null).
  */
 @Injectable()
 export class WorkLogService {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
 
-  get(_foreman: BrigadeForeman, days: number): WorkLog {
+  async get(foreman: BrigadeForeman, days: number): Promise<WorkLog> {
     const to = this.today();
     const d = new Date(`${to}T00:00:00Z`);
     d.setUTCDate(d.getUTCDate() - (days - 1));
-    return { from: d.toISOString().slice(0, 10), to, source: 'none', generatedAt: new Date().toISOString(), days: [] };
+    const from = d.toISOString().slice(0, 10);
+    const managerId = Number(foreman.id);
+
+    const sent = Number.isSafeInteger(managerId)
+      ? await this.prisma.brigade_day_reports.findMany({
+          where: { manager_id: managerId, work_date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
+          orderBy: { work_date: 'desc' },
+          include: {
+            work_hours: {
+              orderBy: [{ worker_name: 'asc' }, { created_at: 'asc' }],
+              include: { surcharges: { select: { rate_per_hour: true } } },
+            },
+          },
+        })
+      : [];
+
+    return {
+      from,
+      to,
+      source: 'erp',
+      generatedAt: new Date().toISOString(),
+      days: sent.map((day) => {
+        const people = new Map<string, WorkLog['days'][number]['workers'][number]>();
+        for (const h of day.work_hours) {
+          const id = h.worker_id.toString();
+          const person = people.get(id) ?? { worker: { id, name: h.worker_name, company: h.worker_company_name || null }, hours: 0, rating: null, rows: [] };
+          const hours = Number(h.hours);
+          const surcharge = h.surcharges.reduce((sum, x) => sum + Number(x.rate_per_hour), 0);
+          person.hours += hours;
+          person.rows.push({
+            project: { id: h.project_id, name: h.project_name },
+            workType: { id: h.work_type_id, name: h.work_type_name, kind: 'work' },
+            hours,
+            surcharge: surcharge > 0 ? { ratePerHour: surcharge } : null,
+            note: h.note || null,
+          });
+          people.set(id, person);
+        }
+        const workers = [...people.values()];
+        return {
+          date: day.work_date.toISOString().slice(0, 10),
+          status: null,
+          totals: { workers: workers.length, hours: workers.reduce((sum, w) => sum + w.hours, 0) },
+          workers,
+        };
+      }),
+    };
   }
 
   private today() {

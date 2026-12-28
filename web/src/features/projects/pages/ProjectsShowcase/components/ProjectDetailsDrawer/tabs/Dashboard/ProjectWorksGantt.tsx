@@ -47,20 +47,14 @@ export function ProjectWorksGantt({ works }: ProjectWorksGanttProps) {
   today.setHours(0, 0, 0, 0)
 
   const mappedWorks = useMemo(() => {
-    return works.map(w => {
-      let s = w.plannedStart ? new Date(w.plannedStart) : null
-      let e = w.plannedEnd ? new Date(w.plannedEnd) : null
-
-      // Mock dates for demonstration if missing to make the Gantt look alive
-      if (!s || !e) {
-        const hash = w.id.split('').reduce((a, b) => a + b.charCodeAt(0), 0)
-        const offset = (hash % 10) - 5
-        const duration = (hash % 5) + 2
-        s = new Date(today)
-        s.setDate(s.getDate() + offset)
-        e = new Date(s)
-        e.setDate(e.getDate() + duration)
-      }
+    return works.flatMap(w => {
+      // Planned dates; a work without them is drawn over the days it was really reported.
+      // No dates and no reports = nothing to draw (no made-up bars).
+      const startIso = w.plannedStart ?? w.firstReportDate ?? null
+      const endIso = w.plannedEnd ?? w.lastReportDate ?? startIso
+      if (!startIso || !endIso) return []
+      const s = new Date(startIso)
+      const e = new Date(endIso < startIso ? startIso : endIso)
 
       s.setHours(0, 0, 0, 0)
       e.setHours(0, 0, 0, 0)
@@ -73,13 +67,13 @@ export function ProjectWorksGantt({ works }: ProjectWorksGanttProps) {
       if (progress === 100) status = 'completed'
       else if (progress > 0) status = 'in_progress'
 
-      return {
+      return [{
         ...w,
         startDate: s,
         endDate: e,
         status,
         progress
-      }
+      }]
     }).sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
   }, [works, today])
 

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { AlertTriangle, ArrowLeft, CalendarRange, Coins, Edit, ExternalLink, FileText, Flag, Loader2, MapPin, Trash2, UserRoundCheck, X, LayoutDashboard, Settings, Milestone, Users, Wrench, Clock } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, CalendarRange, Coins, Edit, ExternalLink, FileText, Flag, Loader2, MapPin, Trash2, UserRoundCheck, X, LayoutDashboard, Settings, Milestone, Users, Wrench, Clock, BookOpenText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, type UseMutationResult } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
@@ -21,6 +21,7 @@ import { ProjectDepartmentsTab } from '@/features/projects/pages/ProjectsShowcas
 import { PlannedExpensesTab } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/tabs/PlannedExpenses/PlannedExpensesTab'
 import { ProjectDashboardTab } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/tabs/Dashboard/ProjectDashboardTab'
 import { HoursPlanTab } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/tabs/HoursPlan/HoursPlanTab'
+import { SiteDiaryTab } from '@/features/site-diary/components/SiteDiaryTab'
 import { LocationField, type LocationValue } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/LocationField'
 import { GatheringPointsField } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/GatheringPointsField'
 type ProjectDetailsDrawerProps = {
@@ -61,8 +62,8 @@ type ProjectDetailsDrawerProps = {
   contractorRef: React.RefObject<HTMLDivElement | null>
 
   // Milestones & Works props
-  activeTab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan'
-  setActiveTab: (tab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan') => void
+  activeTab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan' | 'diary'
+  setActiveTab: (tab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan' | 'diary') => void
   milestones: ApiMilestone[]
   milestonesLoading: boolean
   showMilestoneForm: boolean
@@ -728,6 +729,22 @@ export function ProjectDetailsDrawer({
                   </button>
                 )}
               </>
+            )}
+            {!isContractor && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('diary')
+                  setMilestoneError('')
+                }}
+                className={`flex items-center gap-1.5 pb-2 px-3 text-xs font-semibold border-b-2 transition-all cursor-pointer ${activeTab === 'diary'
+                  ? 'border-[var(--sidebar-primary)] text-[var(--sidebar-primary)]'
+                  : 'border-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+                  }`}
+              >
+                <BookOpenText size={14} className="text-[var(--sidebar-primary)]" />
+                <span>Dziennik</span>
+              </button>
             )}
           </div>
         )}
@@ -1415,6 +1432,8 @@ export function ProjectDetailsDrawer({
               canEditProject={canEditWorks}
             />
           )}
+
+          {activeTab === 'diary' && editingProject && !isContractor && <SiteDiaryTab projectId={editingProject.id} />}
 
           {activeTab === 'hours-plan' && editingProject && (
             <div className="animate-tab-content h-full min-w-0">

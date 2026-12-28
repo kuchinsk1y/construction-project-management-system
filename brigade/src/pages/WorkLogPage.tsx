@@ -141,13 +141,9 @@ export function WorkLogPage() {
       ) : data && days.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)] px-6 py-14 text-center">
           <CalendarDays className="mx-auto size-8 text-[var(--muted-foreground)]" />
-          <p className="mt-3 text-sm font-semibold">{search ? 'Nikogo nie znaleziono' : data?.source === 'none' ? 'Brak zapisanych dni' : 'Brak wpisów w ostatnich 14 dniach'}</p>
+          <p className="mt-3 text-sm font-semibold">{search ? 'Nikogo nie znaleziono' : 'Brak wpisów w ostatnich 14 dniach'}</p>
           <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-            {search
-              ? 'Sprawdź pisownię nazwiska.'
-              : data?.source === 'none'
-                ? 'Historia pojawi się tutaj, gdy zapis dnia z formularza zacznie działać.'
-                : 'Wpisy pojawią się tutaj po zapisaniu dnia.'}
+            {search ? 'Sprawdź pisownię nazwiska.' : 'Wpisy pojawią się tutaj po zapisaniu dnia.'}
           </p>
         </div>
       ) : (

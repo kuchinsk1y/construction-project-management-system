@@ -257,12 +257,12 @@ export function ProjectsShowcase({ profile }: ProjectsShowcaseProps) {
   const pathParts = urlPath ? urlPath.split('/') : []
   const projectIdStr = pathParts[0] || null
   // Existing projects open on the dashboard; the new-project form lives on the details tab
-  const tabId = (pathParts[1] || (projectIdStr === 'new' ? 'details' : 'dashboard')) as 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan'
+  const tabId = (pathParts[1] || (projectIdStr === 'new' ? 'details' : 'dashboard')) as 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan' | 'diary'
 
   // Drawer / Form state
   const drawerOpen = !!projectIdStr
   const activeTab = tabId
-  const setActiveTab = (tab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan') => {
+  const setActiveTab = (tab: 'dashboard' | 'details' | 'expenses' | 'milestones' | 'departments' | 'works' | 'hours-plan' | 'diary') => {
     if (projectIdStr) navigate(`/projects/${projectIdStr}/${tab}`)
   }
 

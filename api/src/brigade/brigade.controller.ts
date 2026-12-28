@@ -4,6 +4,8 @@ import { BrigadeRefreshDto, BrigadeSendCodeDto, BrigadeVerifyCodeDto } from './b
 import { BrigadeAuthService } from './brigade-auth.service';
 import { PulpitService } from './pulpit.service';
 import { DayFormService } from './day-form.service';
+import { SubmitDayDto } from './day-submit.dto';
+import { DaySubmitService } from './day-submit.service';
 import { HoursReportService } from './hours-report.service';
 import { WORK_LOG_MAX_DAYS, WorkLogService } from './work-log.service';
 
@@ -48,6 +50,7 @@ export class BrigadeController {
     private readonly workLog: WorkLogService,
     private readonly hoursReport: HoursReportService,
     private readonly dayForm: DayFormService,
+    private readonly daySubmit: DaySubmitService,
   ) {}
 
   @Get('me')
@@ -92,5 +95,12 @@ export class BrigadeController {
   @Get('day-form')
   getDayForm(@CurrentForeman() foreman: BrigadeForeman, @Query('date') date?: string) {
     return this.dayForm.get(foreman, date?.trim() ?? '');
+  }
+
+  /** «Zapisz»: the cards and the works of the day → ERP and the ST_BR sheets. Same id again = no second write. */
+  @Post('day-form')
+  @HttpCode(HttpStatus.OK)
+  submitDay(@CurrentForeman() foreman: BrigadeForeman, @Body() dto: SubmitDayDto) {
+    return this.daySubmit.submit(foreman, dto);
   }
 }

@@ -8,6 +8,7 @@ import { ProjectsPage } from '@/features/workspace/pages/ProjectsPage'
 import { SettingsPage } from '@/features/workspace/pages/SettingsPage'
 import { UsersPage } from '@/features/workspace/pages/UsersPage'
 import { WorksPage } from './WorksPage'
+import { SitesPage } from '@/features/site-diary/pages/SitesPage'
 import type { ThemeMode, ThemePreset, UserProfile } from '@/types/auth'
 
 type WorkspaceContentProps = {
@@ -61,6 +62,8 @@ export function WorkspaceContent({ isAdmin, profile, theme, themePreset, onTheme
       {(isAdminOrDirector || isFinancialDirector || isProjectManager) && (
         <Route path="/contractors" element={<ContractorsPage canView canManage={isAdminOrDirector} />} />
       )}
+
+      {isAdminOrDirector && <Route path="/sites" element={<SitesPage />} />}
 
       {(isAdminOrDirector || isProjectManager) && (
         <Route path="/departments" element={<DepartmentsPage canManage={isAdmin} />} />

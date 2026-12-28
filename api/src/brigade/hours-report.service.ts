@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { BrigadeForeman } from '../auth/access';
+import { PrismaService } from '../prisma/prisma.service';
 import { CrewService } from './crew.service';
 import { TmaBrigadeClient } from './tma/tma-brigade.client';
 import type { TmaAbsenceType } from './tma/tma-brigade.types';
@@ -42,8 +43,8 @@ export type HoursReport = {
   nextMonth: string | null;
   dates: string[];
   overtimeThreshold: number;
-  /** "none": hours are not stored yet, only absences from TMA are shown */
-  source: 'none' | 'erp';
+  /** "erp": hours of the days sent with «Zapisz»; absences come from TMA */
+  source: 'erp';
   generatedAt: string;
   filters: { companies: string[]; company: string | null };
   totals: { workers: number; hours: number };
@@ -62,7 +63,7 @@ export type HoursReport = {
 /**
  * Monthly hours of the foreman's people: worker × day of the month.
  * The foreman is the signed-in one. Everything is counted here; the app only draws it.
- * Hours are not stored yet (the Google journal is no longer read): for now only absences from TMA are shown.
+ * Hours: work_hours of the days the foreman sent («Zapisz»). Absences: TMA (they are not stored in ERP).
  */
 @Injectable()
 export class HoursReportService {
@@ -70,6 +71,7 @@ export class HoursReportService {
     private readonly crew: CrewService,
     private readonly tma: TmaBrigadeClient,
     private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async get(foreman: BrigadeForeman, month: string | undefined, company: string | undefined, fresh = false): Promise<HoursReport> {
@@ -86,14 +88,31 @@ export class HoursReportService {
     });
   }
 
-  /** Entries of the month: for now one 0-hour row per absence day of a crew member (TMA) */
+  /** Entries of the month: written hours (ERP) + one 0-hour row per absence day of a crew member (TMA) */
   private async rows(foreman: BrigadeForeman, month: string, fresh: boolean): Promise<SheetRow[]> {
     const from = `${month}-01`;
     const to = shiftDate(`${shiftMonth(month, 1)}-01`, -1);
-    const [{ crew }, absences] = await Promise.all([this.crew.get(foreman, fresh), this.tma.absences(foreman.id, from, to)]);
+    const managerId = Number(foreman.id);
+    const [{ crew }, absences, hours] = await Promise.all([
+      this.crew.get(foreman, fresh),
+      this.tma.absences(foreman.id, from, to),
+      Number.isSafeInteger(managerId)
+        ? this.prisma.work_hours.findMany({
+            where: { manager_id: managerId, work_date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${to}T00:00:00Z`) } },
+            select: { work_date: true, hours: true, worker_id: true, worker_name: true, worker_company_name: true, work_type_name: true },
+          })
+        : [],
+    ]);
     const byId = new Map(crew.map((w) => [w.id, w]));
 
-    const rows: SheetRow[] = [];
+    const rows: SheetRow[] = hours.map((h) => ({
+      date: h.work_date.toISOString().slice(0, 10),
+      hours: Number(h.hours),
+      workerId: h.worker_id.toString(),
+      workerName: h.worker_name,
+      company: h.worker_company_name,
+      workType: h.work_type_name,
+    }));
     for (const a of absences) {
       const w = byId.get(a.workerId);
       if (!w) continue;
@@ -167,7 +186,7 @@ function build(
     ...nav,
     dates,
     overtimeThreshold: OVERTIME_HOURS,
-    source: 'none',
+    source: 'erp',
     generatedAt: new Date().toISOString(),
     filters: { companies: [...companies].sort((a, b) => a.localeCompare(b, 'pl')), company },
     totals: { workers: list.length, hours: round(list.reduce((s, w) => s + w.total, 0)) },

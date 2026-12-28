@@ -48,10 +48,12 @@ type FloatInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'placeholder'
   /** Shown inside only while focused and empty */
   hint?: string
   wrapperClassName?: string
+  /** Unit inside the field on the right (m², szt…) */
+  suffix?: string
 }
 
 /** Text field with a floating label */
-export function FloatInput({ label, invalid, hint, wrapperClassName = '', className = '', id, onFocus, onBlur, value, disabled, ...rest }: FloatInputProps) {
+export function FloatInput({ label, invalid, hint, wrapperClassName = '', className = '', id, onFocus, onBlur, value, disabled, suffix, ...rest }: FloatInputProps) {
   const [focused, setFocused] = useState(false)
   const filled = value !== undefined && value !== null && String(value) !== ''
   return (
@@ -73,8 +75,13 @@ export function FloatInput({ label, invalid, hint, wrapperClassName = '', classN
         aria-label={label}
         className={`h-11 w-full min-w-0 rounded-lg border bg-[var(--background)] px-3 text-base outline-none transition placeholder:text-[var(--muted-foreground)]/70 focus:border-[var(--primary)] focus:ring-2 focus:ring-[color-mix(in_oklch,var(--primary)_18%,transparent)] disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-2.5 sm:text-sm ${
           invalid ? 'border-[var(--destructive)]' : 'border-[var(--border)]'
-        } ${className}`}
+        } ${suffix ? 'pr-12 sm:pr-11' : ''} ${className}`}
       />
+      {suffix ? (
+        <span className="pointer-events-none absolute right-3 top-1/2 max-w-10 -translate-y-1/2 truncate text-xs font-medium text-[var(--muted-foreground)] sm:right-2.5">
+          {suffix}
+        </span>
+      ) : null}
       <FloatLabel label={label} floated={focused || filled} focused={focused} invalid={invalid} disabled={disabled} htmlFor={id} />
     </div>
   )

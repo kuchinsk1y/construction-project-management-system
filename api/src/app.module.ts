@@ -20,6 +20,7 @@ import { AttendanceModule } from './attendance/attendance.module';
 import { InvoicesModule } from './invoices/invoices.module';
 import { SurchargesModule } from './surcharges/surcharges.module';
 import { BrigadeModule } from './brigade/brigade.module';
+import { SiteDiaryModule } from './site-diary/site-diary.module';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { BrigadeModule } from './brigade/brigade.module';
     InvoicesModule,
     SurchargesModule,
     BrigadeModule,
+    SiteDiaryModule,
   ],
   controllers: [AppController],
   // Every endpoint requires login and the right role unless marked @Public()

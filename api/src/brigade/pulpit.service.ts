@@ -18,12 +18,9 @@ export type PulpitStats = {
     ispikLotwa: { count: number; positions: CountItem[] };
     agencies: { count: number; companies: CountItem[]; positions: CountItem[] };
   } | null;
-  /**
-   * Last 14 days of entries. `source: "none"` — entries are not stored anywhere yet (they will be in ERP),
-   * so every day is empty.
-   */
+  /** Last 14 days of the foreman's entries: days sent with «Zapisz» (ERP) */
   activity: {
-    source: 'none' | 'erp';
+    source: 'erp';
     latestEntryDate: string | null;
     daysWithoutEntry: number | null;
     days: Array<{ date: string; filled: boolean; workers: number; hours: number }>;
@@ -60,11 +57,19 @@ export class PulpitService {
       warnings.push('Nie udało się pobrać obiektów z ERP.');
     }
 
+    let activity: PulpitStats['activity'] = null;
+    try {
+      activity = await this.activity(foreman, today);
+    } catch (error) {
+      this.logger.warn(`Pulpit of foreman ${foreman.id}: entries failed: ${(error as Error).message}`);
+      warnings.push('Nie udało się pobrać wpisów z ERP.');
+    }
+
     return {
       generatedAt: new Date().toISOString(),
       today,
       workers: buildCrew(data.crew),
-      activity: emptyActivity(today),
+      activity,
       projects,
       warnings,
     };
@@ -80,6 +85,35 @@ export class PulpitService {
     return rows
       .map((p) => ({ id: p.id, name: p.name, city: p.city, status: p.status, departments: p.project_departments.map((d) => d.departments.name) }))
       .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  }
+
+  /** Each of the last 14 days: written or not, how many people and hours (work_hours of the sent days) */
+  private async activity(foreman: BrigadeForeman, today: string): Promise<NonNullable<PulpitStats['activity']>> {
+    const dates = Array.from({ length: HISTORY_DAYS }, (_, i) => shiftDate(today, i - HISTORY_DAYS + 1));
+    const managerId = Number(foreman.id);
+    const sent = Number.isSafeInteger(managerId)
+      ? await this.prisma.brigade_day_reports.findMany({
+          where: { manager_id: managerId, work_date: { gte: new Date(`${dates[0]}T00:00:00Z`), lte: new Date(`${today}T00:00:00Z`) } },
+          select: { work_date: true, work_hours: { select: { worker_id: true, hours: true } } },
+        })
+      : [];
+    const byDate = new Map(
+      sent.map((d) => [
+        d.work_date.toISOString().slice(0, 10),
+        {
+          workers: new Set(d.work_hours.map((h) => h.worker_id)).size,
+          hours: Math.round(d.work_hours.reduce((s, h) => s + Number(h.hours), 0) * 10) / 10,
+        },
+      ]),
+    );
+    const latest = [...byDate.keys()].sort().pop() ?? null;
+    return {
+      source: 'erp',
+      latestEntryDate: latest,
+      // 0 = today is written; null = nothing in the last 14 days
+      daysWithoutEntry: latest ? Math.round((Date.parse(today) - Date.parse(latest)) / 86_400_000) : null,
+      days: dates.map((date) => ({ date, filled: byDate.has(date), workers: byDate.get(date)?.workers ?? 0, hours: byDate.get(date)?.hours ?? 0 })),
+    };
   }
 
   private today() {
@@ -125,12 +159,8 @@ function buildCrew(all: CrewWorker[]): NonNullable<PulpitStats['workers']> {
   };
 }
 
-/** No stored entries yet: 14 empty days */
-function emptyActivity(today: string): NonNullable<PulpitStats['activity']> {
-  const days = Array.from({ length: HISTORY_DAYS }, (_, i) => {
-    const d = new Date(`${today}T00:00:00Z`);
-    d.setUTCDate(d.getUTCDate() + i - HISTORY_DAYS + 1);
-    return { date: d.toISOString().slice(0, 10), filled: false, workers: 0, hours: 0 };
-  });
-  return { source: 'none', latestEntryDate: null, daysWithoutEntry: null, days };
+function shiftDate(date: string, days: number) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }

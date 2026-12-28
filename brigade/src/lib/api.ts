@@ -128,8 +128,8 @@ export type Pulpit = {
     agencies: { count: number; companies: CountItem[]; positions: CountItem[] }
   } | null
   activity: {
-    /** "none": entries are not stored yet, every day is empty */
-    source: 'none' | 'erp'
+    /** Days sent with «Zapisz» (ERP) */
+    source: 'erp'
     latestEntryDate: string | null
     daysWithoutEntry: number | null
     days: Array<{ date: string; filled: boolean; workers: number; hours: number }>
@@ -143,7 +143,7 @@ export type RowKind = 'work' | 'extra' | 'day_off' | 'vacation' | 'sick' | 'dism
 export type WorkLog = {
   from: string
   to: string
-  source: 'none' | 'erp'
+  source: 'erp'
   generatedAt: string
   days: Array<{
     date: string
@@ -170,7 +170,7 @@ export type HoursReport = {
   nextMonth: string | null
   dates: string[]
   overtimeThreshold: number
-  source: 'none' | 'erp'
+  source: 'erp'
   generatedAt: string
   filters: { companies: string[]; company: string | null }
   totals: { workers: number; hours: number }
@@ -185,7 +185,21 @@ export type HoursReport = {
   }>
 }
 
-export type WorkTypeOption = { id: string; name: string; unit: string | null; department: string | null }
+export type WorkTypeOption = {
+  id: string
+  name: string
+  unit: string | null
+  department: string | null
+  departmentId: string | null
+  /** Planned quantity (ERP); null = no plan */
+  plannedQuantity: number | null
+  /** Done before the form date */
+  doneQuantity: number
+  /** ERP user responsible by default (foreman of its department, else the project manager) */
+  responsibleId: number | null
+}
+/** ERP person who can answer for a work of the project */
+export type ResponsiblePerson = { id: number; name: string; role: string; departmentIds: string[] }
 export type KindOption = { name: string; kind: RowKind }
 
 export type DayForm = {
@@ -224,7 +238,15 @@ export type DayForm = {
     status: 'vacation' | 'sick' | 'day_off' | 'absence' | 'drunk' | 'drunk_on_site' | 'dismissed' | null
     lastRating: number | null
   }>
-  projects: Array<{ id: string; name: string; city: string | null; isService: boolean; workTypes: WorkTypeOption[] }>
+  projects: Array<{
+    id: string
+    name: string
+    city: string | null
+    isService: boolean
+    manager: { id: number; name: string } | null
+    people: ResponsiblePerson[]
+    workTypes: WorkTypeOption[]
+  }>
   serviceKinds: KindOption[]
   foremanKinds: KindOption[]
   surcharges: Array<{ id: string; name: string; ratePerHour: number }>
@@ -234,12 +256,28 @@ export type DayForm = {
 /** Days of a month TMA opens for filling in */
 export type FormCalendar = { month: string; today: string; openDays: string[]; suggestedDate: string | null }
 
+/** «Zapisz» of the day form: the cards and the works of the second step */
+export type SubmitDay = {
+  /** Made once per day in the browser: sending again with the same id does not write twice */
+  id: string
+  date: string
+  foreman: { projectId: string; workType: string; hours: number; note: string }
+  workers: Array<{
+    key: string
+    rating: number
+    rows: Array<{ projectId: string; workType: string; hours: number; surchargeIds: string[]; note: string }>
+  }>
+  works: Array<{ projectId: string; workTypeId: string; hours: number; quantity: number; note: string }>
+}
+export type SubmitDayResult = { id: string; repeated: boolean; lines: number; hours: number; works: number }
+
 export const brigadeApi = {
   me: () => apiRequest<Me>('/brigade/me'),
   pulpit: (fresh = false) => apiRequest<Pulpit>(`/brigade/pulpit${fresh ? '?fresh=1' : ''}`),
   workLog: (fresh = false) => apiRequest<WorkLog>(`/brigade/work-log${fresh ? '?fresh=1' : ''}`),
   dayFormCalendar: (month?: string) => apiRequest<FormCalendar>(`/brigade/day-form/calendar${month ? `?month=${month}` : ''}`),
   dayForm: (date: string) => apiRequest<DayForm>(`/brigade/day-form?date=${encodeURIComponent(date)}`),
+  submitDay: (body: SubmitDay) => apiRequest<SubmitDayResult>('/brigade/day-form', { method: 'POST', body: JSON.stringify(body) }),
   hoursReport: (month: string, company: string | null, fresh = false) => {
     const q = new URLSearchParams({ month })
     if (company) q.set('company', company)

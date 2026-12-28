@@ -29,10 +29,14 @@ type Props = {
   onChange: (date: string) => void
   /** Called with the first loaded month (contains the day the form should open on) */
   onFirstLoad?: (calendar: FormCalendar | null) => void
+  /** Shown but locked (e.g. on the second step of the form, the day is already chosen) */
+  disabled?: boolean
+  /** Tooltip while locked */
+  disabledHint?: string
 }
 
 /** Date picker of the day form: only the days TMA opens for filling in can be picked */
-export function DatePicker({ value, onChange, onFirstLoad }: Props) {
+export function DatePicker({ value, onChange, onFirstLoad, disabled = false, disabledHint }: Props) {
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(value.slice(0, 7))
   const [months, setMonths] = useState<Record<string, FormCalendar>>({})
@@ -100,6 +104,11 @@ export function DatePicker({ value, onChange, onFirstLoad }: Props) {
   const currentMonth = today.slice(0, 7)
   const selectedOpen = months[value.slice(0, 7)]?.openDays.includes(value)
 
+  // Locked while open: close it
+  useEffect(() => {
+    if (disabled) setOpen(false)
+  }, [disabled])
+
   const pick = (date: string) => {
     onChange(date)
     setOpen(false)
@@ -109,13 +118,15 @@ export function DatePicker({ value, onChange, onFirstLoad }: Props) {
     <div ref={boxRef} className="relative">
       <button
         type="button"
+        disabled={disabled}
+        title={disabled ? disabledHint : undefined}
         onClick={() => {
           setPhone(window.matchMedia('(max-width: 639px)').matches)
           setOpen((v) => !v)
         }}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className="flex h-11 max-w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] pl-3 pr-2.5 text-[15px] font-medium transition hover:bg-[var(--muted)] sm:h-9 sm:text-sm"
+        className="flex h-11 max-w-full items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--card)] pl-3 pr-2.5 text-[15px] font-medium transition hover:bg-[var(--muted)] disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-[var(--card)] sm:h-9 sm:text-sm"
       >
         <CalendarDays className="size-4 shrink-0 text-[var(--primary)]" />
         <span className="truncate first-letter:uppercase">{dayLabel(value)}</span>
