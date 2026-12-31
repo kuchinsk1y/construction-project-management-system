@@ -34,6 +34,7 @@ import {
 /**
  * Construction diary of a project (tab «Dziennik»): check list, documents, material deliveries, entries.
  * Any staff member reads it; the project manager and the operational director write it.
+ * The questions of the check list are edited only by the operational director (and admin); the project manager answers them.
  */
 @Controller('projects/:projectId/diary')
 export class SiteDiaryController {
@@ -63,7 +64,7 @@ export class SiteDiaryController {
     });
   }
 
-  // Check list (each project manages its own)
+  // Check list (each project has its own)
 
   @Patch('checklist/:itemId')
   @Roles(...DIARY_EDITORS)
@@ -77,7 +78,7 @@ export class SiteDiaryController {
   }
 
   @Post('checklist')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   addQuestion(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Body() dto: ChecklistQuestionDto,
@@ -86,7 +87,7 @@ export class SiteDiaryController {
   }
 
   @Put('checklist/order')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   reorder(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Body() dto: ReorderDto,
@@ -95,7 +96,7 @@ export class SiteDiaryController {
   }
 
   @Put('checklist/section')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   renameSection(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Body() dto: RenameSectionDto,
@@ -105,13 +106,13 @@ export class SiteDiaryController {
 
   /** Questions to copy: other projects' lists and the standard list */
   @Get('checklist/sources')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   importSources(@Param('projectId', ParseUUIDPipe) projectId: string) {
     return this.diary.importSources(projectId);
   }
 
   @Post('checklist/import')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   importQuestions(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Body() dto: ImportQuestionsDto,
@@ -129,7 +130,7 @@ export class SiteDiaryController {
   }
 
   @Put('checklist/:itemId/text')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   reword(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
@@ -139,7 +140,7 @@ export class SiteDiaryController {
   }
 
   @Delete('checklist/:itemId')
-  @Roles(...DIARY_EDITORS)
+  @Roles(...DIARY_MANAGERS)
   removeQuestion(
     @Param('projectId', ParseUUIDPipe) projectId: string,
     @Param('itemId', ParseUUIDPipe) itemId: string,
@@ -283,5 +284,11 @@ export class SiteDiaryAdminController {
   @Get('overview')
   overview() {
     return this.diary.overview();
+  }
+
+  /** Block «Check lista» of the new project form */
+  @Get('checklists')
+  checklists() {
+    return this.diary.checklistChoices();
   }
 }

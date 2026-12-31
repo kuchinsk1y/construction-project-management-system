@@ -25,10 +25,10 @@ import { EmptyState, ErrorNote, GhostButton, PrimaryButton, ProgressBar, YesNo, 
 
 type Props = { projectId: string; diary: SiteDiary }
 
-/** Check list of one project. The project manages its own list; other projects are not affected. */
+/** Check list of one project. The director edits the questions, the project manager answers them; other projects are not affected. */
 export function ChecklistPanel({ projectId, diary }: Props) {
   const queryClient = useQueryClient()
-  const { canWrite, canSetStandard } = diary.access
+  const { canWrite, canEditChecklist } = diary.access
   const items = diary.checklist.items
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -75,10 +75,10 @@ export function ChecklistPanel({ projectId, diary }: Props) {
           <div>
             <p className="text-sm font-bold text-[var(--foreground)]">Ten projekt nie ma jeszcze check listy</p>
             <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-              {canWrite ? 'Zacznij od gotowej listy i dopasuj ją do tego projektu.' : 'Kierownik projektu jeszcze jej nie założył.'}
+              {canEditChecklist ? 'Zacznij od gotowej listy i dopasuj ją do tego projektu.' : 'Listę zakłada dyrektor operacyjny.'}
             </p>
           </div>
-          {canWrite && (
+          {canEditChecklist && (
             <div className="flex w-full max-w-xl flex-col gap-2">
               <ImportQuestions projectId={projectId} onDone={refresh} onError={onError} big />
               <button
@@ -108,7 +108,7 @@ export function ChecklistPanel({ projectId, diary }: Props) {
           </div>
           <ProgressBar percent={percent} />
         </div>
-        {canWrite && (
+        {canEditChecklist && (
           <button
             type="button"
             onClick={() => {
@@ -140,7 +140,7 @@ export function ChecklistPanel({ projectId, diary }: Props) {
               onError={onError}
             />
           </div>
-          {canSetStandard && items.length > 0 && (
+          {items.length > 0 && (
             <GhostButton
               title="Nowe projekty będą mogły zacząć od tej listy"
               disabled={standardMut.isPending}

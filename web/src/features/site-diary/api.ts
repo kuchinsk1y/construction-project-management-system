@@ -63,7 +63,7 @@ export type SiteDiary = {
   documents: DiaryDocument[]
   materials: DiaryMaterial[]
   entries: DiaryEntry[]
-  access: { canWrite: boolean; canSetStandard: boolean }
+  access: { canWrite: boolean; canEditChecklist: boolean }
 }
 
 export type SitesOverview = {
@@ -129,6 +129,19 @@ export const fetchImportSources = (projectId: string) => apiGet<ImportSources>(`
 /** Without fromProjectId: the standard list */
 export const importQuestions = (projectId: string, fromProjectId?: string) =>
   apiPost<{ added: number }>(`${base(projectId)}/checklist/import`, fromProjectId ? { fromProjectId } : {})
+
+export const STANDARD_LIST = 'standard'
+
+export type ChecklistChoice = { id: string; name: string; questions: Array<{ section: string; text: string }> }
+
+/** Ready lists for the new project form: the standard one first, then the lists of other projects */
+export async function fetchChecklistChoices(): Promise<ChecklistChoice[]> {
+  const { standard, projects } = await apiGet<{
+    standard: ChecklistChoice['questions']
+    projects: ChecklistChoice[]
+  }>('/site-diary/checklists')
+  return [...(standard.length ? [{ id: STANDARD_LIST, name: 'Standardowa lista', questions: standard }] : []), ...projects]
+}
 
 export const saveAsStandard = (projectId: string) => apiPost<{ standard: number }>(`${base(projectId)}/checklist/standard`, {})
 

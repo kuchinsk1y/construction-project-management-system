@@ -31,6 +31,8 @@ import { ProjectsTableView, type ViewMode, type SortColumn, type SortDirection }
 import { ProjectsGanttView } from '@/features/projects/pages/ProjectsShowcase/components/ProjectsGanttView'
 import { ProjectDetailsDrawer } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/ProjectDetailsDrawer'
 import { formatMoney } from '@/lib/format'
+import { ChecklistPicker } from '@/features/site-diary/components/ChecklistPicker'
+import { STANDARD_LIST, errorText, fetchChecklistChoices, importQuestions } from '@/features/site-diary/api'
 
 // Helper formatters
 function formatDate(value: string | undefined | null, fallback = ''): string {
@@ -268,6 +270,8 @@ export function ProjectsShowcase({ profile }: ProjectsShowcaseProps) {
 
   const [formState, setFormState] = useState<CreateProjectPayload>(emptyForm)
   const [formError, setFormError] = useState('')
+  // Check lists the new project starts with (block for the director and admin)
+  const [pickedChecklists, setPickedChecklists] = useState<string[]>([STANDARD_LIST])
   const [contractorSearch, setContractorSearch] = useState('')
   const [showContractorList, setShowContractorList] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
@@ -308,12 +312,37 @@ export function ProjectsShowcase({ profile }: ProjectsShowcaseProps) {
     enabled: !!editingProject,
   })
 
+  // Ready check lists for the new project form; the API gives them to the director and admin only
+  const canPickChecklists = (hasRole('admin') || hasRole('administrator') || hasRole('operational_director')) && !isContractor
+  const checklistsQuery = useQuery({
+    queryKey: ['site-diary', 'choices'],
+    queryFn: fetchChecklistChoices,
+    enabled: canPickChecklists && projectIdStr === 'new',
+  })
+  const checklistChoices = checklistsQuery.data ?? []
+
   // Project Mutations
   const createMutation = useMutation({
     mutationFn: createProject,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['projects'] })
+    onSuccess: async (project) => {
+      // The project already exists here, so a failed copy must not look like a failed save
+      let checklistError = ''
+      try {
+        for (const choice of checklistChoices.filter((c) => pickedChecklists.includes(c.id))) {
+          await importQuestions(project.id, choice.id === STANDARD_LIST ? undefined : choice.id)
+        }
+      } catch (e) {
+        checklistError = errorText(e)
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['projects'] }),
+        queryClient.invalidateQueries({ queryKey: ['site-diary'] }),
+      ])
       handleCloseDrawer()
+      if (checklistError) {
+        navigate(`/projects/${project.id}/diary`)
+        window.alert(`Projekt został utworzony, ale nie udało się dodać check listy: ${checklistError}. Dodaj ją w zakładce „Dziennik”.`)
+      }
     },
     onError: (err: Error) => {
       setFormError(err.message)
@@ -492,6 +521,7 @@ export function ProjectsShowcase({ profile }: ProjectsShowcaseProps) {
   const handleOpenAddDrawer = () => {
     setIsEditing(false)
     setFormState(emptyForm)
+    setPickedChecklists([STANDARD_LIST])
     setContractorSearch('')
     navigate('/projects/new')
   }
@@ -1004,6 +1034,17 @@ export function ProjectsShowcase({ profile }: ProjectsShowcaseProps) {
 
       <ProjectDetailsDrawer
         isOpen={drawerOpen && editingProject === null && projectIdStr === 'new'}
+        checklistBlock={
+          canPickChecklists ? (
+            <ChecklistPicker
+              choices={checklistChoices}
+              loading={checklistsQuery.isLoading}
+              error={checklistsQuery.isError}
+              value={pickedChecklists}
+              onChange={setPickedChecklists}
+            />
+          ) : null
+        }
         editingProject={null}
         isEditing={true}
         setIsEditing={setIsEditing}

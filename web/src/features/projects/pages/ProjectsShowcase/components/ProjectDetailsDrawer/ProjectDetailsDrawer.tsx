@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type ReactNode } from 'react'
 import { AlertTriangle, ArrowLeft, CalendarRange, Coins, Edit, ExternalLink, FileText, Flag, Loader2, MapPin, Trash2, UserRoundCheck, X, LayoutDashboard, Settings, Milestone, Users, Wrench, Clock, BookOpenText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useQuery, type UseMutationResult } from '@tanstack/react-query'
@@ -26,6 +26,8 @@ import { LocationField, type LocationValue } from '@/features/projects/pages/Pro
 import { GatheringPointsField } from '@/features/projects/pages/ProjectsShowcase/components/ProjectDetailsDrawer/GatheringPointsField'
 type ProjectDetailsDrawerProps = {
   isOpen?: boolean
+  /** New project form only: choice of the check lists */
+  checklistBlock?: ReactNode
   editingProject: ApiProject | null
   isEditing: boolean
   setIsEditing: (val: boolean) => void
@@ -93,6 +95,7 @@ type ProjectDetailsDrawerProps = {
 
 export function ProjectDetailsDrawer({
   isOpen = false,
+  checklistBlock = null,
   editingProject,
   isEditing,
   setIsEditing,
@@ -544,6 +547,8 @@ export function ProjectDetailsDrawer({
                   value={formState.gatheringPoints ?? []}
                   onChange={(points) => setField('gatheringPoints', points)}
                 />
+
+                {checklistBlock}
               </div>
 
               {formError && (

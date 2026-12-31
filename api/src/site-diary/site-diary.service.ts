@@ -18,7 +18,7 @@ import {
 
 /** Who writes the diary and answers the check list */
 export const DIARY_EDITORS = [Role.OperationalDirector, Role.ProjectManager];
-/** Who changes the base check list and switches questions off in a project («Dostosuj») */
+/** Who edits the check list questions, sets the standard list and sees «Budowy» (admin always may) */
 export const DIARY_MANAGERS = [Role.OperationalDirector];
 
 /** Statuses of a finished project: no longer on the overview, not given new base questions */
@@ -106,8 +106,8 @@ export class SiteDiaryService {
       /** What the signed-in user may do here (the API checks it again on every change) */
       access: {
         canWrite: user.isAdmin || hasAnyRole(user, DIARY_EDITORS),
-        /** May make this project's list the standard for new projects */
-        canSetStandard: user.isAdmin || hasAnyRole(user, DIARY_MANAGERS),
+        /** May edit the questions of the check list and set the standard list */
+        canEditChecklist: user.isAdmin || hasAnyRole(user, DIARY_MANAGERS),
       },
     };
   }
@@ -299,6 +299,34 @@ export class SiteDiaryService {
         id: p.id,
         name: p.name,
         questions: counts.find((c) => c.project_id === p.id)?._count._all ?? 0,
+      })),
+    };
+  }
+
+  /** Ready lists for the new project form, with their questions for the preview */
+  async checklistChoices() {
+    const question = { section: true, text: true } as const;
+    const [standard, projects] = await Promise.all([
+      this.prisma.checklist_template_items.findMany({
+        orderBy: { sort_order: 'asc' },
+        select: question,
+      }),
+      this.prisma.projects.findMany({
+        where: { deleted_at: null, checklist_items: { some: {} } },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+          checklist_items: { orderBy: { sort_order: 'asc' }, select: question },
+        },
+      }),
+    ]);
+    return {
+      standard,
+      projects: projects.map((p) => ({
+        id: p.id,
+        name: p.name,
+        questions: p.checklist_items,
       })),
     };
   }
